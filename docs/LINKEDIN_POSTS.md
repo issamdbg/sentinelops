@@ -1,62 +1,122 @@
-# LinkedIn Posts — One Per Milestone (copy-paste ready)
+# Project Write-ups (Portfolio / LinkedIn)
 
-> Post 1–3 times per week max. Each post pairs a screenshot with one lesson. Post 11 is the big launch. Replace `<demo-url>` and `<repo-url>` when live.
-
----
-
-**1 — Kickoff (Phase 1)**
-> New project day 🚀 I'm building **SentinelOps** — a self-hosted vulnerability & log analysis platform (open source). Goal: one repo that proves BOTH secure full-stack engineering AND security engineering. Phase 1: repo scaffold with Gitleaks + pre-commit gates already active.
-> Stack: FastAPI · Next.js 16 · PostgreSQL 18. Follow along 👇
-> #cybersecurity #fullstack #devsecops #buildinpublic
-
-**2 — Backend core (Phase 2)**
-> SentinelOps update: FastAPI + PostgreSQL backend is live — asset inventory & findings engine with Alembic migrations. Security note of the week: every query is parameterized via SQLAlchemy — zero string-formatted SQL, enforced by Semgrep in CI.
-> #fastapi #python #appsec
-
-**3 — Auth (Phase 3)**
-> Built authentication the way an attacker would test it: Argon2id hashing, JWT access + **single-use refresh rotation with reuse detection** (steal a token → entire session family revoked), TOTP MFA. Plus a **hash-chained audit log** — tamper with one row and `GET /audit/verify` tells you exactly where the chain breaks. 🔗
-> #authentication #appsec #owasp
-
-**4 — RBAC (Phase 3b)**
-> RBAC done right = check it twice. SentinelOps enforces roles (admin/analyst/viewer) in the API dependency AND again in the service layer — defense in depth. Parametrized tests hit every mutating endpoint with a viewer token expecting 403.
-> #rbac #securecoding
-
-**5 — Frontend (Phase 4)**
-> Dashboard is alive 📊 Next.js 16 + TypeScript: KPI cards, findings-over-time, severity donut, live alert feed over WebSocket. Security headers + nonce-based CSP verified grade A on securityheaders.com.
-> #nextjs #react #typescript
-
-**6 — Vulnerability engine (Phase 5a)**
-> The security core: SentinelOps now ingests Trivy & OWASP ZAP scan results, dedupes findings by fingerprint, maps them to **OWASP Top 10:2025** categories, and tracks remediation SLAs (critical = 7 days). Defensive tooling only — it analyzes *your own* scans.
-> #vulnerabilitymanagement #owasp
-
-**7 — Anomaly detection (Phase 5b)**
-> Rule-based log anomaly detection shipped 🚨 brute-force bursts, impossible travel, off-hours privilege changes, and 10× rate anomalies — pure Python, no black box, every rule unit-tested both ways. Simpler, explainable detections beat mysterious ML for small teams.
-> #siem #blueteam #loganalysis
-
-**8 — SAST pipeline (Phase 6/7)**
-> My CI now BLOCKS merges: Semgrep (OWASP Top 10 rules) + Trivy + pip-audit + Gitleaks. I proved it by deliberately committing a fake AWS key — push rejected in 40 seconds. Security gates only work if you show them failing. 🎥 [attach screenshot]
-> #devsecops #sast #cicd
-
-**9 — Deployed (Phase 8)**
-> SentinelOps is LIVE on HTTPS 🌐 hardened containers (non-root, minimal images, Trivy-scanned), demo data seeded, audit chain verified in production. Demo login (read-only) in the README: `<demo-url>`
-> #deployment #docker #cloudsecurity
-
-**10 — Threat model (Phase 9)**
-> The most underrated repo file: THREAT_MODEL.md. 12 threats (STRIDE + DREAD scoring), each mapped to the exact code and test that mitigates it. Example: "admin erases audit trail" → hash-chained, DB-role-immutable audit log. If you hire engineers, ask for this doc. 🧠 [attach table screenshot]
-> #threatmodeling #stride #applicationsecurity
-
-**11 — LAUNCH 🚀**
-> After 10 phases, SentinelOps is open source and deployed. 🔗 Repo: `<repo-url>` · 🔗 Live demo: `<demo-url>`
-> What it is: a self-hosted vulnerability & log analysis platform — scan ingestion (Trivy/ZAP), OWASP Top 10:2025 mapping, rule-based anomaly detection, RBAC + MFA, a hash-chained audit log, and a CI pipeline that blocks insecure merges.
-> What it proves: I can build secure full-stack products *and* reason about threats like a security engineer.
-> Open to **Cybersecurity / Full-Stack / AppSec** roles — DMs are open. 📩
-> #opentowork #cybersecurity #fullstackdeveloper #appsec #devsecops #100DaysOfCode
+> Honest, ready-to-adapt posts describing the **implemented** SentinelOps project. Replace nothing with fictional claims: there is no hosted demo URL or third-party audit. Attach your own screenshots from a local `docker compose up` run. Link to the repository: <https://github.com/issamdbg/sentinelops>.
 
 ---
 
-## Posting Tips
+## 1 — Project overview (best as the main launch post)
 
-- Attach 1 screenshot or 30-sec screen recording per post; video 3× the reach.
-- Post Tuesday–Thursday, 8–10 AM your target employers' timezone.
-- Always reply to every comment within 2 hours (algorithm + recruiter signal).
-- Add the repo link as the FIRST comment (links in body reduce reach on some algorithms).
+Built and open-sourced **SentinelOps** — a self-hosted vulnerability & log analysis platform for small security teams. It's a defensive tool: you feed it your own scanner reports and application logs, it helps you triage findings against SLAs and spot suspicious patterns, all behind MFA-capable auth and a tamper-evident audit log.
+
+What's inside:
+• FastAPI + SQLAlchemy 2 + Alembic, PostgreSQL 18 in production, Redis 8 for rate limiting
+• Next.js 16 / React 19 / TypeScript dashboard with Recharts and a live WebSocket alert feed
+• Trivy, OWASP ZAP and generic JSON importers with fingerprint deduplication and OWASP Top 10:2025 mapping
+• Four explainable log rules (brute force, impossible travel, off-hours privilege change, rate anomaly) with 30-minute alert dedup
+• Argon2id, JWT access + rotating refresh tokens with reuse detection, TOTP MFA, RBAC (admin/analyst/viewer), hash-chained audit log with a verify endpoint
+• CI on PostgreSQL 18 + Redis 8: migrations up/down/up, demo seed + smoke test, pytest coverage gate, ESLint/TypeScript/Vitest/build, Docker builds, Semgrep, pip-audit, npm audit, Trivy, Gitleaks
+
+Repo + docs (including the STRIDE threat model): https://github.com/issamdbg/sentinelops
+
+#cybersecurity #appsec #devsecops #fastapi #nextjs #owasp
+
+---
+
+## 2 — Auth & audit trail
+
+The part of SentinelOps I enjoyed designing most: authentication you can attack in tests, not just trust.
+
+• Passwords hashed with Argon2id; policy rejects common passwords (including base words with digits/symbols appended) and email-local-part reuse
+• Unknown-account logins still perform a dummy Argon2id verification so timing doesn't reveal whether the email exists (there's a test asserting the timing ratio stays bounded)
+• 15-minute HS256 access tokens with type-claim pinning; 5-minute MFA challenge tokens can't be used as access tokens
+• Refresh tokens are stored only as SHA-256 hashes and rotate on every use. Replaying a rotated token returns 401 **and revokes every active session for that user**, with an `auth.refresh_reuse_detected` audit entry
+• TOTP MFA with QR enrolment and 10 single-use backup codes
+• Audit events are hash-chained (`SHA-256(prev_hash || canonical_payload)`), verified by an admin-only endpoint, serialised across API workers with a PostgreSQL advisory transaction lock
+
+Tests cover reuse revocation, tamper detection, login non-enumeration, RBAC negative cases and the audit-immutability checks. Details: `docs/03-PHASE-AUTH-RBAC.md`.
+
+#appsec #authentication #owasp #securityengineering
+
+---
+
+## 3 — Findings engine & importers
+
+SentinelOps ingests scan output defensively:
+
+• Trivy JSON, OWASP ZAP JSON and a documented generic JSON schema
+• Findings deduplicated by SHA-256 fingerprint (`cve | asset | path`, or normalised title when there's no CVE) — re-imports update `last_seen` instead of duplicating rows
+• OWASP Top 10:2025 mapping via CWE lookup plus text heuristics, including the newer A02 Security Misconfiguration, A03 Software Supply Chain Failures and A10 Mishandling of Exceptional Conditions categories
+• SLA due dates (critical 7d, high 30d, medium 90d, low 180d), overdue tracking and a guarded state machine for triage transitions
+• CSV exports neutralise spreadsheet formula injection (`=`, `+`, `-`, `@` prefixed with `'`)
+
+Unknown asset hostnames are rejected rather than auto-created, and the importers type-check untrusted JSON rather than trusting the scanner output.
+
+#vulnerabilitymanagement #owasp #python
+
+---
+
+## 4 — Rule-based log detection
+
+For small teams, explainable detections beat mysterious ML. SentinelOps ships four pure-function rules:
+
+• R1 brute force: ≥ 5 failed logins from one IP in 5 minutes
+• R2 impossible travel: same user, two different countries within 1 hour (LOCAL/UNKNOWN ignored; offline fixture table, no third-party calls)
+• R3 off-hours privilege change: permission/role change outside 06:00–18:00 UTC or on a weekend
+• R4 rate anomaly: an hour's events exceed 10× the asset's 7-day hourly baseline
+
+Alerts deduplicate per `(rule, asset, source_key)` within a 30-minute window — repeats increment the count and reopen acknowledgement. New/updated alerts are pushed over a WebSocket feed. Log batches authenticate with a per-asset API key stored only as a SHA-256 hash, and denied ingest attempts are audited.
+
+#siem #blueteam #loganalysis #detectionengineering
+
+---
+
+## 5 — DevSecOps pipeline
+
+Security gates only matter if they can fail a build. SentinelOps' GitHub Actions pipeline has six jobs on every push/PR:
+
+• **backend** — PostgreSQL 18 + Redis 8 services: ruff, Alembic upgrade → downgrade → upgrade, deterministic demo seed, real login/stats/audit-verify smoke test, pytest with branch coverage gate
+• **frontend** — npm ci, ESLint, TypeScript, Vitest, production Next.js build
+• **containers** — builds both multi-stage Docker images
+• **sast** — Semgrep (`p/owasp-top-ten`, `p/python`, `p/typescript`, `p/secrets`) blocking on ERROR findings
+• **sca** — pip-audit on pinned runtime requirements, `npm audit --omit=dev --audit-level=high`, Trivy filesystem scan for vulns/secrets/misconfig
+• **secrets** — Gitleaks full-history scan with a narrow allow-list
+
+There's also a weekly scheduled scan workflow, grouped Dependabot updates, and a PR template with a security checklist. Honest note: I didn't stage a fake secret to "prove" the gate on camera — the workflow files and configs are in the repo for anyone to inspect.
+
+#devsecops #sast #cicd #supplychainsecurity
+
+---
+
+## 6 — Full-stack dashboard
+
+The UI is Next.js 16 App Router + React 19 + TypeScript (strict) + Tailwind:
+
+• LOGIN → optional TOTP/backup-code challenge → protected workspace
+• Dashboard with KPI cards, findings-over-time, severity donut, OWASP distribution, top-risk assets and a reconnecting WebSocket alert feed
+• Findings, assets, alerts, audit and settings workspaces with filters, pagination, detail drawers, modals and CSV downloads
+• A typed API client with a **single-flight refresh queue** — concurrent requests that hit an expired access token wait for one refresh call instead of racing and tripping reuse detection
+• Role-aware UI (viewer is read-only) backed by server-side RBAC, plus security headers and a Content-Security-Policy in `next.config.ts`
+
+Small detail I liked: the `so_session` cookie is just a non-secret routing marker so logged-out visitors don't see a flash of protected UI — it is never treated as authorization; the API validates the JWT on every request.
+
+#nextjs #react #typescript #fullstack
+
+---
+
+## 7 — Threat model & honest limitations
+
+The repo includes `docs/THREAT_MODEL.md`: trust boundaries, a 12-item STRIDE register scored Impact × Likelihood, each mitigation tied to a file and a test, an OWASP Top 10:2025 matrix, and a residual-risk section.
+
+Writing down what the system does **not** protect against was as useful as listing the controls: the refresh token lives in `localStorage` on a same-origin app (the access token is memory-only); the WebSocket passes the access token as a query parameter; the default Compose stack connects to PostgreSQL as the owner role, so the documented `REVOKE UPDATE, DELETE ON audit_events` grant must be applied by the operator; the Redis limiter degrades to per-process memory if Redis is down; R2 uses an offline country table rather than GeoIP; and there's no hosted demo or third-party pen-test.
+
+Repo: https://github.com/issamdbg/sentinelops
+
+#threatmodeling #stride #applicationsecurity #securityengineering
+
+---
+
+## Posting tips
+
+- Attach 1–2 screenshots from your own local Compose run (dashboard, audit verify, CI summary) — don't imply a hosted instance exists.
+- Add the repo link in the first comment if you prefer; the posts above keep it inline for clarity.
+- Keep claims tied to files in the repo: if you change the code, update the docs and these posts together.

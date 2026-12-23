@@ -1,0 +1,104 @@
+name: sentinelops
+
+# Local / single-host stack: PostgreSQL 18 + Redis 8 + FastAPI + Next.js.
+# Quick start:
+#   cp .env.example .env
+#   docker compose up --build -d
+#   docker compose exec api python scripts/seed_demo.py --with-alerts --reset
+#
+# Production notes:
+#   - Set ENVIRONMENT=production and a strong JWT_SECRET (openssl rand -hex 48).
+#   - Terminate TLS in front of the web service; the API binds to 127.0.0.1 only.
+#   - Do NOT publish PostgreSQL or Redis ports on the host.
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sentinelops}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sentinelops-local-dev-password}
+      POSTGRES_DB: ${POSTGRES_DB:-sentinelops}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sentinelops} -d ${POSTGRES_DB:-sentinelops}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  api:
+    build:
+      context: ./backend
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-sentinelops}:${POSTGRES_PASSWORD:-sentinelops-local-dev-password}@db:5432/${POSTGRES_DB:-sentinelops}
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (see .env.example)}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      JWT_ACCESS_TTL_MIN: ${JWT_ACCESS_TTL_MIN:-15}
+      JWT_REFRESH_TTL_DAYS: ${JWT_REFRESH_TTL_DAYS:-7}
+      MFA_TOKEN_TTL_SEC: ${MFA_TOKEN_TTL_SEC:-300}
+      RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-100}
+      LOGIN_RATE_LIMIT_PER_MIN: ${LOGIN_RATE_LIMIT_PER_MIN:-5}
+      LOGIN_RATE_LIMIT_PER_HOUR: ${LOGIN_RATE_LIMIT_PER_HOUR:-15}
+      ASSET_KEY_RATE_LIMIT_PER_MIN: ${ASSET_KEY_RATE_LIMIT_PER_MIN:-500}
+      MAX_BODY_BYTES: ${MAX_BODY_BYTES:-5242880}
+      MAX_LOG_BATCH_EVENTS: ${MAX_LOG_BATCH_EVENTS:-5000}
+      ALERT_DEDUP_MINUTES: ${ALERT_DEDUP_MINUTES:-30}
+      AUTO_CREATE_TABLES: "false"
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/.next/cache
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pgdata:
+  redisdata:

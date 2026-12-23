@@ -1,0 +1,16 @@
+node_modules
+.next
+out
+coverage
+npm-debug.log*
+*.tsbuildinfo
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+.git
+.vscode
+.idea
+Dockerfile
+.dockerignore

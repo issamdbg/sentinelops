@@ -1,0 +1,15 @@
+# Gitleaks configuration: extend the default ruleset and allow documentation/test fixtures.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Intentional documentation, test and example-secret fixtures"
+paths = [
+  '''(^|/)\.env\.example$''',
+  '''(^|/)backend/tests/''',
+  '''(^|/)backend/requirements\.txt$''',
+  '''(^|/)docs/''',
+  '''(^|/)README\.md$''',
+  '''(^|/)frontend/tests/''',
+  '''(^|/)frontend/.*\.test\.(ts|tsx|js|jsx)$''',
+]

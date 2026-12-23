@@ -1,84 +1,131 @@
 # 00 — Project Overview: SentinelOps
 
-## 1. The Pitch (put this at the top of your GitHub profile too)
+## 1. What SentinelOps is
 
-> **SentinelOps** is a self-hosted vulnerability and log analysis platform — a "mini SIEM-lite" for small teams. Users register assets (servers, web apps, APIs), upload vulnerability scanner output (Nessus/Trivy/OWASP ZAP JSON), and stream application logs. The platform deduplicates and scores findings (CVSS 4.0 + OWASP Top 10:2025 mapping), runs rule-based anomaly detection on logs, and presents everything on a real-time RBAC-protected dashboard with a tamper-evident audit trail.
+**SentinelOps** is a self-hosted, defensive vulnerability and log analysis platform ("mini SIEM") for small security teams. It lets a team:
 
-**Defensive security only.** This project analyzes data that the team itself feeds it — it performs no attacks, no scanning of third parties, no offensive tooling. That is exactly what you want a hiring manager to see.
+1. Register its **own internal assets** (servers, web apps, APIs) and track ownership, criticality and tags.
+2. Import **vulnerability scanner output** (Trivy, OWASP ZAP, generic JSON) and manage findings by severity, OWASP Top 10:2025 category, state and SLA.
+3. Ship **application logs** with a per-asset API key and receive rule-based anomaly alerts (brute force, impossible travel, off-hours privilege changes, rate anomalies) in real time.
+4. Operate everything through a **Role-Based Access Control** dashboard (`admin`, `analyst`, `viewer`) with MFA-capable login and a **tamper-evident audit trail**.
 
-## 2. Core Feature Set (what an agent will build)
+**Defensive security only.** SentinelOps analyses data that the team itself feeds it. It performs no scanning, no probing and no offensive activity against any target.
 
-### F1 — Asset Inventory
-- CRUD for assets: hostname, IP (private ranges only, validated), OS, owner, criticality tier (low/medium/high/critical).
-- Asset tags and search/filter.
-- Soft-delete with audit record.
+## 2. Implemented feature set
 
-### F2 — Vulnerability Findings Engine
-- Upload findings as JSON (importers for Trivy, OWASP ZAP baseline, and a generic CVSS format).
-- Deduplication via fingerprint hash (cve + asset + path).
-- CVSS 4.0 base score display + OWASP Top 10:2025 category mapping (A01 Broken Access Control, A02 Security Misconfiguration, A03 Software Supply Chain Failures, A04 Cryptographic Failures, …).
-- Findings workflow states: `open → triaged → in_progress → mitigated → accepted_risk`, with state-change audit records.
-- SLA breach tracking (critical = 7d, high = 30d, per common industry policy).
+### F1 — Asset inventory
 
-### F3 — Log Ingestion & Anomaly Detection (rule-based, defensive)
-- `POST /api/v1/logs/batch` accepts structured JSON logs; API-key authenticated per-asset.
-- Detection rules (all local Python, no ML needed):
-  - R1: Brute-force — ≥5 failed logins from one source in 5 minutes.
-  - R2: Impossible travel — same user, two countries within 1 hour.
-  - R3: Privilege escalation — permission-change events outside change window.
-  - R4: Rate anomaly — request rate > 10× asset 7-day baseline.
-- Alerts surface on dashboard + can be exported as CSV.
+- CRUD for assets: hostname, IP, OS, criticality (`low` / `medium` / `high` / `critical`), owner, tags.
+- **Private-range IP validation only** — explicit allow-list of `10/8`, `172.16/12`, `192.168/16`, `127/8`, `169.254/16`, `fc00::/7`, `fe80::/10`, `::1/128` (`backend/app/schemas.py`).
+- Search, criticality filter, tag filter, pagination with `Link` headers, soft delete (`is_deleted`) and `include_deleted` listing.
+- Per-asset ingestion API keys: 40-char random body prefixed `so_`, only SHA-256 hash + 10-char display prefix persisted, reveal once on rotate, revoke endpoint (`backend/app/routers/assets.py`).
+- Each asset response includes open and critical finding counts.
 
-### F4 — Dashboard & Visualization (Next.js)
-- KPI cards: open findings by severity, MTTR (mean time to remediate), alert count 24h, SLA breaches.
-- Charts: findings over time (line), severity distribution (donut), top vulnerable assets (bar), alert timeline.
-- Findings table with server-side pagination, filtering, CSV export.
-- Live alert feed (WebSocket).
+### F2 — Findings & vulnerability management
 
-### F5 — Security Platform Features (the differentiators)
-| Control | Implementation | ASVS 4.0.3 mapping |
-|---|---|---|
-| Authentication | Argon2id password hashing, OAuth2 password flow, JWT access (15 min) + refresh (7 d) rotation with reuse detection | V2.1, V3.5 |
-| MFA | TOTP (RFC 6238), QR enrollment, 10 backup codes | V2.5 |
-| Authorization | RBAC: `admin / analyst / viewer`; enforced in FastAPI dependency + re-checked in frontend routes | V4.1 |
-| Session mgmt | Refresh-token rotation, device list, revoke-all | V3.3 |
-| Input validation | Pydantic v2 strict schemas + parameterized SQL (SQLAlchemy) | V5.1–5.3 |
-| Rate limiting | Redis sliding-window: 100 req/min/IP, 5/min on /auth/login | V4.2 (partial), brute-force defense |
-| Audit log | Append-only `audit_events` table, hash-chained (each row includes SHA-256 of previous row), immutability enforced at DB role level | V7.1–7.4 |
-| Security headers | CSP (nonce-based), HSTS, X-Frame-Options DENY, Referrer-Policy | V14.4 |
-| Secrets | .env + GitHub Secrets; Gitleaks in CI; no secret ever in code | V6.1 |
-| Dependency hygiene | pip-audit + npm audit + Dependabot + Trivy image scan | A03 Supply Chain (Top 10:2025) |
+- Create findings manually or via importers: title, description, CVE ID (validated `CVE-YYYY-NNNN+`), CWE list (normalised `CWE-<n>`), CVSS score (0–10) and vector, path, scanner, OWASP category override.
+- **Severity** derived from CVSS when present (≥9.0 critical, ≥7.0 high, ≥4.0 medium, >0 low, 0 info), otherwise scanner hint, otherwise `medium`.
+- **OWASP Top 10:2025** mapping via CWE lookup table and text heuristics; CWE-89 → A05, CWE-22/639 → A01, CWE-1104 → A03, etc. The two 2025 additions (A02 Security Misconfiguration, A03 Software Supply Chain Failures) and A10 Mishandling of Exceptional Conditions are present in `backend/app/services/mapping_owasp2025.py`.
+- **Fingerprint deduplication**: `SHA-256(cve | asset | path)` with normalised title fallback when no CVE exists. Re-imports update `last_seen` (and refresh severity/OWASP if missing) instead of inserting duplicates.
+- **SLA due dates** assigned at creation: critical 7 days, high 30, medium 90, low 180, info none. Overdue = active state with `sla_due_at` in the past.
+- **Guarded state machine** (`services/findings.py`):
+  - `open → triaged | in_progress | mitigated | accepted_risk`
+  - `triaged → in_progress | mitigated | accepted_risk`
+  - `in_progress → triaged | mitigated | accepted_risk`
+  - `mitigated → open`
+  - `accepted_risk → open | mitigated`
+  - `mitigated_at` is set when entering `mitigated` and cleared when reopened.
+- Filters: severity, state, OWASP category, asset, search, overdue, sorting (`cvss`, `sla`, `newest`, `oldest`), pagination, CSV export.
+
+### F3 — Importers (defensive, JSON)
+
+- `POST /api/v1/imports/trivy` — Trivy JSON (`Results[].Vulnerabilities[]`), extracts CVE/GHSA IDs, CVSS v3/v4 scores and vectors, CWE IDs, severity hint, target path. `ArtifactName` is matched against asset hostname (prefix before `:`), with an optional `asset_hostname` override in the payload.
+- `POST /api/v1/imports/zap` — OWASP ZAP JSON (`site[].alerts[]`), one finding per alert instance URI, risk code → severity hint, CWE ID, hostname derived from `site.@name`.
+- `POST /api/v1/imports/generic` — documented generic schema with `scan_date` and `findings[]`.
+- Unknown hostnames are rejected with `422` (no implicit asset creation). Payload sanitation strips HTML/control characters from imported text; scan dates are parsed from common ISO/RFC formats.
+- Import summaries report `created`, `updated`, `total_processed` and the affected findings.
+
+### F4 — Log ingestion & rule-based detection
+
+- `POST /api/v1/logs/batch` accepts up to `MAX_LOG_BATCH_EVENTS` (default 5000) events authenticated by `X-Asset-Key`; denied attempts are audited (`logs.ingest_denied`) and return `401`.
+- Events persist timestamp, level, message, user, source IP, country, event type.
+- Rules (pure functions in `backend/app/services/log_analysis.py`):
+
+  | Rule | Detection | Severity | Dedup key |
+  |---|---|---|---|
+  | R1 | ≥ 5 failed logins from one source IP within 5 minutes (sliding window) | high | `ip:<ip>` |
+  | R2 | Same user authenticating successfully from two different countries within 1 hour (LOCAL/UNKNOWN ignored) | critical | `user:<user>` |
+  | R3 | Privilege/permission change outside 06:00–18:00 UTC or on a weekend | medium | `user:<user>` |
+  | R4 | Events in one hour > 10 × max(7-day hourly baseline, 1); baseline = persisted events for the asset over the previous 7 days ÷ 168 | medium | `asset-rate` |
+
+- **Alert dedup**: alerts match on `(asset_id, rule_id, source_key)` within `ALERT_DEDUP_MINUTES` (30). Repeats increment `count`, refresh `last_seen_at`/details and reopen the alert (reset acknowledgement). Otherwise a new alert row is created.
+- **Live feed**: every created/updated alert is broadcast over `WS /api/v1/ws/alerts?token=<access_token>` (`hello`, `alert` messages, `ping` → `pong`).
+- Alert list filters: rule, severity, acknowledged, asset, hours window; CSV export; idempotent acknowledge endpoint for analyst/admin.
+
+### F5 — Authentication, authorization, audit
+
+- Argon2id hashing, password policy, rate-limited login, generic errors with dummy-hash timing equalisation.
+- HS256 access JWT (15 min), MFA challenge token (5 min), rotating refresh tokens (7 days) hashed at rest with reuse detection revoking all sessions.
+- TOTP MFA with QR provisioning URI and 10 single-use backup codes.
+- RBAC: `admin` / `analyst` / `viewer` enforced via `require_role` dependencies.
+- Hash-chained audit trail with admin-only verify endpoint, CSV export and filters.
+- Full detail: [`03-PHASE-AUTH-RBAC.md`](03-PHASE-AUTH-RBAC.md).
+
+### F6 — Dashboard
+
+Next.js 16 App Router UI with login/MFA, live dashboard, findings workspace (filters, detail drawer, transitions, create, imports, CSV), assets workspace (CRUD, API keys), alerts, audit verification and MFA/session settings. Detail: [`04-PHASE-FRONTEND.md`](04-PHASE-FRONTEND.md).
 
 ## 3. Architecture
 
+```mermaid
+flowchart TB
+    subgraph Untrusted["Untrusted zone"]
+        BROWSER["Browser (Next.js dashboard)"]
+        SRC["Internal log shippers<br/>(X-Asset-Key)"]
+    end
+    subgraph App["Application network (docker compose)"]
+        WEB["web — Next.js standalone<br/>:3000"]
+        API["api — FastAPI/uvicorn :8000<br/>JWT · RBAC · rules · audit"]
+    end
+    subgraph Data["Data network"]
+        PG[("PostgreSQL 18<br/>users, assets, findings,<br/>logs, alerts, audit")]
+        RD[("Redis 8<br/>sliding-window limits")]
+    end
+    BROWSER -->|HTTP JSON / Bearer| API
+    BROWSER -->|WSS| API
+    SRC -->|HTTPS JSON + key| API
+    WEB -->|serves UI| BROWSER
+    API --> PG
+    API --> RD
 ```
-┌─────────────────────────────┐        ┌──────────────────────────────┐
-│  Next.js 16 (frontend)      │  HTTPS │  FastAPI (backend)           │
-│  - App Router, TS, Tailwind │◄──────►│  - OAuth2 + JWT + MFA        │
-│  - Auth context, charts     │  JSON  │  - RBAC dependency           │
-│  - WebSocket alert feed     │        │  - Services: findings, logs, │
-└─────────────────────────────┘        │    audit, exporters          │
-                                       └──────┬───────────┬───────────┘
-                                              │           │
-                                    ┌─────────▼───┐   ┌───▼──────┐
-                                    │ PostgreSQL  │   │  Redis   │
-                                    │ 18 (data +  │   │ (rate    │
-                                    │ hash-chained│   │  limits, │
-                                    │ audit log)  │   │  cache)  │
-                                    └─────────────┘   └──────────┘
-```
 
-## 4. Security Posture Summary (verify in Phase 6/9)
+Design decisions:
 
-- ASVS **Level 2** target (documented, requirement-ID-traced).
-- OWASP Top 10:2025 — a mitigation table covering A01–A10 lives in `docs/THREAT_MODEL.md`.
-- CI security gates block merge on High+ findings (Semgrep, Trivy, pip-audit).
-- Threat model: STRIDE, 12 threats, each with mitigation status.
+- **Portable persistence** — SQLAlchemy 2 async models with a `UTCDateTime` decorator that normalises timezone-aware UTC values on both PostgreSQL and SQLite. PostgreSQL is used in Compose and CI; SQLite keeps local development and unit tests zero-dependency.
+- **Explicit audit writes** — routers call `write_audit()` inside the same transaction as the business mutation, so state changes and their audit rows commit atomically. There is no implicit middleware magic.
+- **Pure domain services** — findings rules, importers, log analytics, exporters and audit chain are pure functions/classes that are unit-tested without HTTP or a database (except the chain DB test).
+- **Rate limiter abstraction** — Redis sorted-set sliding windows; when Redis is unreachable or `REDIS_URL=memory://`, an in-process fallback keeps local dev and tests functional (documented residual risk for multi-worker production).
+- **Strict schemas** — every request schema inherits `StrictModel` (`extra="forbid"`, whitespace stripping), so unknown fields are rejected with `422`.
 
-## 5. What "Done" Means (Definition of Done for the whole project)
+## 4. Data model
 
-1. All 10 phase acceptance criteria checked.
-2. Live demo deployed (Fly.io free tier or Railway) with seeded demo data.
-3. CI green, coverage ≥ 70% backend / ≥ 60% frontend, security scans clean.
-4. `docs/THREAT_MODEL.md` complete.
-5. LinkedIn launch post published (see `docs/LINKEDIN_POSTS.md`).
+| Table | Key columns | Notes |
+|---|---|---|
+| `users` | `id` (UUID str), `email` unique, `full_name`, `password_hash`, `role`, `is_active`, `totp_secret`, `totp_pending_secret`, `totp_enabled`, `backup_code_hashes` (JSON) | Argon2id hashes only |
+| `refresh_tokens` | `id`, `user_id`, `token_hash` unique, `ip`, `user_agent`, `created_at`, `expires_at`, `revoked_at`, `replaced_by` | raw token never stored |
+| `assets` | `id`, `hostname`, `ip`, `os`, `criticality`, `owner_id`, `tags` (JSON), `api_key_hash`, `api_key_prefix`, `api_key_created_at`, `api_key_last_used_at`, `is_deleted`, timestamps | soft delete |
+| `findings` | `id`, `asset_id`, `title`, `description`, `cve_id`, `cwe_ids` (JSON), `cvss_score`, `cvss_vector`, `severity`, `owasp_category`, `state`, `fingerprint` unique, `path`, `scanner`, `first_seen`, `last_seen`, `sla_due_at`, `mitigated_at`, timestamps | dedup via fingerprint |
+| `alerts` | `id`, `asset_id`, `rule_id`, `severity`, `title`, `details` (JSON), `source_key`, `count`, `is_acknowledged`, `acknowledged_by/at`, `first_seen_at`, `last_seen_at`, `created_at` | 30-min dedup window |
+| `log_events` | `id`, `asset_id`, `timestamp`, `level`, `message`, `user`, `source_ip`, `country`, `event_type`, `created_at` | indexed by asset+timestamp |
+| `audit_events` | `id` (int autoinc), `actor_id`, `actor_email`, `action`, `entity_type`, `entity_id`, `diff` (JSON), `ip`, `prev_hash` (32 B), `entry_hash` (32 B), `entry_payload` (text), `created_at` | hash chain, append-only |
+
+Migrations live in `backend/alembic/` (initial revision `20261223_0001`). `alembic upgrade head` / `downgrade base` are exercised in CI on PostgreSQL 18.
+
+## 5. Non-goals and honest limitations
+
+- **Single-tenant** team tool: all authenticated users of a role can see all assets/findings; there is no per-tenant or per-owner data partitioning (owner is informational).
+- **No active scanning / no offensive tooling** by design.
+- **Country resolution** for R2 uses an offline fixture table plus private/local classification; production deployments that need real geolocation should plug in a local MaxMind GeoLite2 database in `resolve_country`.
+- **No email/push notifications** — alerts are surfaced in-app and via WebSocket.
+- **No Playwright browser E2E or schemathesis fuzzing** is included; coverage comes from pytest, Vitest and the CI smoke test against PostgreSQL + Redis.
+- **Residual security risks** are tracked explicitly in [`THREAT_MODEL.md`](THREAT_MODEL.md).
