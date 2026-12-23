@@ -4,7 +4,7 @@
 
 ## 1. Repository presentation
 
-- **Repository**: <https://github.com/issamdbg/sentinelops> — description and topics (`cybersecurity`, `fullstack`, `fastapi`, `nextjs`, `devsecops`, `owasp`, `siem`, `threat-modeling`) are set on GitHub.
+- **Repository**: <https://github.com/issamdbg/sentinelops> — description is set on GitHub; suggested topics for the repository settings: `cybersecurity`, `fullstack`, `fastapi`, `nextjs`, `devsecops`, `owasp`, `siem`, `threat-modeling`.
 - **README**: feature table, Mermaid architecture diagram, quick start (Docker Compose and local dev), demo accounts, API overview, security highlights, documentation index and CI/security workflow badges.
 - **Threat model**: [`docs/THREAT_MODEL.md`](THREAT_MODEL.md) with trust boundaries, STRIDE register, OWASP Top 10:2025 matrix, ASVS-style control mapping and residual risks.
 - **CI badges**: `ci.yml` (backend on PostgreSQL 18 + Redis 8, frontend, container builds, Semgrep, SCA, Gitleaks) and `security-weekly.yml`.
